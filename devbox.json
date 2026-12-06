@@ -1,0 +1,70 @@
+{
+  "$schema": "https://raw.githubusercontent.com/jetify-com/devbox/0.18.4/.schema/devbox.schema.json",
+  "packages": [
+    "podman@latest",
+    "podman-compose@latest"
+  ],
+  "env": {
+    "COMPOSE_FILE": "./database-utils/compose.yaml",
+    "PODMAN_COMPOSE_WARNING_LOGS": "false",
+    "DB_STARTUP_TIMEOUT": "900",
+    "DB_HEALTH_INTERVAL": "60"
+  },
+  "shell": {
+    "init_hook": [
+      "if [ ! -f .env ]; then cp .env.example .env; fi",
+      "if grep -q '<.*>' .env; then echo -e \"\\033[31mPlease replace all placeholders from .env and enter the devbox shell again\\033[0m\"; fi",
+      "set -a; . ./.env; set +a"
+    ],
+    "scripts": {
+      "podman:login": [
+        "podman login container-registry.oracle.com -u \"$ORACLE_REGISTRY_USERNAME\" --password-stdin <<< \"$ORACLE_REGISTRY_TOKEN\""
+      ],
+      "podman:up": [
+        "podman compose up -d"
+      ],
+      "podman:down": [
+        "podman compose down"
+      ],
+      "podman:setup": [
+        "devbox run podman:login",
+        "devbox run podman:up"
+      ],
+      "db:logs": [
+        "podman compose logs oracle-db"
+      ],
+      "db:health": [
+        "if podman compose exec -T oracle-db sqlplus -s / as sysdba <<'SQL' 2>/dev/null | grep -qE '^[[:space:]]*1[[:space:]]*$'; then echo READY; else echo NOT_READY; fi\nSELECT COUNT(*) FROM V$PDBS WHERE NAME = 'ORCLPDB1' AND OPEN_MODE = 'READ WRITE';\nEXIT;\nSQL"
+      ],
+      "db:setup": [
+        "{ printf 'DEFINE ORACLE_USER_NAME = %s\\n' \"$ORACLE_USER_NAME\"; printf 'DEFINE ORACLE_USER_PASSWORD = %s\\n' \"$ORACLE_USER_PASSWORD\"; cat database-utils/setup.sql; } | podman compose exec -T oracle-db sqlplus -s / as sysdba"
+      ],
+      "db:start": [
+        "podman compose start oracle-db"
+      ],
+      "db:stop": [
+        "podman compose stop oracle-db"
+      ],
+      "db:restart": [
+        "podman compose restart oracle-db"
+      ],
+      "db:connect": [
+        "podman compose exec oracle-db sqlplus \"${ORACLE_USER_NAME}/\\\"${ORACLE_USER_PASSWORD}\\\"@//localhost:1521/ORCLPDB1\""
+      ],
+      "db:root": [
+        "podman compose exec oracle-db sqlplus / as sysdba"
+      ],
+      "reset": [
+        "if podman pod exists pod_database-utils 2>/dev/null; then podman compose down -v --timeout 0; else echo 'No database deployment found.'; fi",
+        "podman logout container-registry.oracle.com >/dev/null 2>&1 || true",
+        "echo 'Database reset completed successfully.'"
+      ],
+      "setup": [
+        "devbox run podman:setup",
+        "bash database-utils/wait-for-db.sh",
+        "devbox run db:setup",
+        "echo 'Database setup completed successfully.'"
+      ]
+    }
+  }
+}
